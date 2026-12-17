@@ -7,7 +7,8 @@ from pathlib import Path
 
 from processor import split_into_chunks
 
-# Keep this path unchanged so the app continues using its existing database file.
+
+# Keep this path unchanged so the app uses its existing database.
 DB_PATH = Path(__file__).parent / "campus_assistant.db"
 
 
@@ -19,7 +20,7 @@ def connect():
 
 
 def init_db():
-    """Create missing tables without deleting or replacing existing records."""
+    """Create missing tables without deleting existing records."""
     with connect() as con:
         con.execute("""
         CREATE TABLE IF NOT EXISTS documents (
@@ -44,7 +45,8 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             document_id INTEGER NOT NULL,
             chunk_text TEXT NOT NULL,
-            FOREIGN KEY(document_id) REFERENCES documents(id) ON DELETE CASCADE
+            FOREIGN KEY(document_id)
+                REFERENCES documents(id) ON DELETE CASCADE
         )
         """)
 
@@ -82,25 +84,15 @@ def add_document(
             (content_hash,)
         ).fetchone()
 
-        # Prevent duplicate announcements from being stored.
         if existing:
             return existing["id"]
 
         cur = con.execute("""
             INSERT INTO documents
             (
-                title,
-                source_type,
-                category,
-                branch,
-                professor,
-                announcement_date,
-                event_date,
-                deadline,
-                url,
-                content,
-                content_hash,
-                created_at
+                title, source_type, category, branch, professor,
+                announcement_date, event_date, deadline, url,
+                content, content_hash, created_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
@@ -120,12 +112,14 @@ def add_document(
 
         doc_id = cur.lastrowid
 
-        # Split the announcement into smaller searchable sections.
         chunks = split_into_chunks(cleaned)
 
         for chunk in chunks:
             con.execute(
-                "INSERT INTO chunks (document_id, chunk_text) VALUES (?, ?)",
+                """
+                INSERT INTO chunks (document_id, chunk_text)
+                VALUES (?, ?)
+                """,
                 (doc_id, chunk)
             )
 
@@ -133,13 +127,142 @@ def add_document(
 
 
 def tokenize(text):
-    return set(re.findall(r"[a-z0-9]{2,}", text.lower()))
+    return set(re.findall(r"[a-z0-9]{2,}", str(text).lower()))
+
+
+# Words that usually do not identify the subject of a question.
+STOPWORDS = {
+    "what", "when", "where", "who", "which", "why", "how",
+    "is", "are", "was", "were", "the", "a", "an", "and",
+    "or", "for", "of", "to", "in", "on", "at", "by", "with",
+    "my", "me", "i", "you", "your", "it", "this", "that",
+    "tell", "show", "give", "find", "please", "can", "could",
+    "would", "will", "do", "does", "did", "be", "about",
+    "information", "details", "there", "any", "much"
+}
+
+
+# Related terms help retrieve announcements written in different ways.
+SYNONYMS = {
+    "due": {"deadline", "submission", "submit"},
+    "deadline": {"due", "submission", "submit"},
+    "submit": {"submission", "deadline", "due"},
+    "submission": {"submit", "deadline", "due"},
+    "last": {"final"},
+    "final": {"last"},
+    "event": {"activity", "programme", "program"},
+    "activity": {"event", "programme", "program"},
+    "programme": {"event", "activity"},
+    "program": {"event", "activity"},
+    "assignment": {"coursework"},
+    "coursework": {"assignment"},
+    "project": {"coursework"},
+    "club": {"society"},
+    "society": {"club"},
+}
+
+
+def prepare_query(query):
+    """
+    Remove common question words and prepare useful search terms.
+    Keep the original subject words for accurate matching.
+    """
+    words = tokenize(query)
+    useful_words = words - STOPWORDS
+
+    # If a very short query contains only common words,
+    # fall back to the original words.
+    if not useful_words:
+        useful_words = words
+
+    expanded_words = set(useful_words)
+
+    for word in useful_words:
+        expanded_words.update(SYNONYMS.get(word, set()))
+
+    return useful_words, expanded_words
+
+
+def normalize_phrase(text):
+    """Normalize text for phrase matching."""
+    return " ".join(re.findall(r"[a-z0-9]+", str(text).lower()))
+
+
+def calculate_search_score(query, title, category, branch, chunk_text,
+                           deadline, event_date):
+    """
+    Give more importance to title matches than ordinary content matches.
+    Return zero when there is no useful match.
+    """
+    original_words, expanded_words = prepare_query(query)
+
+    title_text = normalize_phrase(title)
+    query_text = normalize_phrase(query)
+
+    title_words = tokenize(title)
+    category_words = tokenize(category)
+    branch_words = tokenize(branch)
+    content_words = tokenize(chunk_text)
+
+    # Original query matches.
+    title_matches = original_words & title_words
+    content_matches = original_words & content_words
+    category_matches = original_words & category_words
+    branch_matches = original_words & branch_words
+
+    # Related-word matches receive a smaller contribution.
+    extra_words = expanded_words - original_words
+    related_title_matches = extra_words & title_words
+    related_content_matches = extra_words & content_words
+
+    score = 0.0
+
+    # Exact or partial phrase matches in the title are very useful.
+    if query_text and query_text in title_text:
+        score += 15
+
+    # Title matches are more important than content matches.
+    score += len(title_matches) * 5
+    score += len(content_matches) * 2
+    score += len(category_matches) * 1.5
+    score += len(branch_matches) * 1
+
+    # Synonyms help retrieval but do not outweigh exact matches.
+    score += len(related_title_matches) * 1.5
+    score += len(related_content_matches) * 0.75
+
+    # Reward matching most of the meaningful original query.
+    if original_words:
+        coverage = len(original_words & (title_words | content_words |
+                                         category_words | branch_words))
+        score += 4 * (coverage / len(original_words))
+
+    # A deadline-related question can benefit from records
+    # that actually have a deadline stored.
+    deadline_terms = {
+        "due", "deadline", "submit", "submission",
+        "last", "final", "date"
+    }
+
+    if original_words & deadline_terms and deadline:
+        score += 1
+
+    # Event-date questions can benefit from records with an event date.
+    event_terms = {"event", "activity", "programme", "program"}
+
+    if original_words & event_terms and event_date:
+        score += 1
+
+    return score
 
 
 def search_chunks(query, limit=8):
-    qwords = tokenize(query)
+    if not query or not query.strip():
+        return []
 
-    if not qwords:
+    original_words, expanded_words = prepare_query(query)
+
+    if not original_words:
         return []
 
     with connect() as con:
@@ -160,36 +283,41 @@ def search_chunks(query, limit=8):
             JOIN documents d ON c.document_id = d.id
         """).fetchall()
 
-    scored = []
+    # Keep only the best matching chunk for each announcement.
+    best_results = {}
 
     for row in rows:
-        words = tokenize(
-            row["chunk_text"]
-            + " "
-            + row["title"]
-            + " "
-            + row["category"]
-            + " "
-            + (row["branch"] or "")
+        score = calculate_search_score(
+            query=query,
+            title=row["title"] or "",
+            category=row["category"] or "",
+            branch=row["branch"] or "",
+            chunk_text=row["chunk_text"] or "",
+            deadline=row["deadline"] or "",
+            event_date=row["event_date"] or "",
         )
 
-        overlap = len(qwords & words)
-
-        if overlap:
-            score = overlap / max(1, len(qwords))
-            scored.append((score, row))
-
-    scored.sort(key=lambda item: item[0], reverse=True)
-
-    results = []
-    seen = set()
-
-    for score, row in scored:
-        if row["id"] in seen:
+        if score <= 0:
             continue
 
-        seen.add(row["id"])
+        doc_id = row["id"]
 
+        if (
+            doc_id not in best_results
+            or score > best_results[doc_id][0]
+        ):
+            best_results[doc_id] = (score, row)
+
+    # Sort the announcements by relevance.
+    scored = sorted(
+        best_results.values(),
+        key=lambda item: item[0],
+        reverse=True
+    )
+
+    results = []
+
+    for score, row in scored[:max(0, limit)]:
         results.append({
             "title": row["title"],
             "source_type": row["source_type"],
@@ -203,9 +331,6 @@ def search_chunks(query, limit=8):
             "excerpt": row["chunk_text"][:1200],
         })
 
-        if len(results) >= limit:
-            break
-
     return results
 
 
@@ -214,8 +339,7 @@ def list_items(category=None, upcoming_only=False, limit=100):
         if category:
             rows = con.execute(
                 """
-                SELECT *
-                FROM documents
+                SELECT * FROM documents
                 WHERE category=?
                 ORDER BY created_at DESC
                 LIMIT ?
@@ -225,8 +349,7 @@ def list_items(category=None, upcoming_only=False, limit=100):
         else:
             rows = con.execute(
                 """
-                SELECT *
-                FROM documents
+                SELECT * FROM documents
                 ORDER BY created_at DESC
                 LIMIT ?
                 """,
@@ -238,7 +361,6 @@ def list_items(category=None, upcoming_only=False, limit=100):
 
     for row in rows:
         item = dict(row)
-
         content = item["content"] or ""
 
         item["summary"] = (
@@ -248,7 +370,6 @@ def list_items(category=None, upcoming_only=False, limit=100):
         )
 
         item["source_title"] = item["title"]
-
         items.append(item)
 
     if upcoming_only:
@@ -277,12 +398,8 @@ def list_documents():
     with connect() as con:
         rows = con.execute("""
             SELECT
-                id,
-                title,
-                source_type,
-                category,
-                professor,
-                created_at
+                id, title, source_type, category,
+                professor, created_at
             FROM documents
             ORDER BY created_at DESC
         """).fetchall()
@@ -292,7 +409,6 @@ def list_documents():
 
 def delete_document(doc_id):
     with connect() as con:
-        # Foreign-key cascade also removes associated chunks.
         con.execute(
             "DELETE FROM documents WHERE id=?",
             (doc_id,)

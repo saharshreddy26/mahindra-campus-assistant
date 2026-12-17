@@ -27,8 +27,9 @@ _MONTH_PATTERN = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
     r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
 )
+
 _DATE_PATTERN = re.compile(
-    rf"(?&lt;!\w)(?:"
+    rf"(?<!\w)(?:"
     rf"\d{{4}}[-/]\d{{1,2}}[-/]\d{{1,2}}|"
     rf"\d{{1,2}}[-/]\d{{1,2}}[-/]\d{{4}}|"
     rf"\d{{1,2}}(?:st|nd|rd|th)?\s+{_MONTH_PATTERN}\s*,?\s+\d{{4}}|"
@@ -88,18 +89,18 @@ def clean_text(text):
 def split_into_chunks(text, max_chars=1100):
     paragraphs = [
         p.strip()
-        for p in re.split(r"\n{1,}|(?&lt;=[.!?])\s+(?=[A-Z0-9])", text)
+        for p in re.split(r"\n{1,}|(?<=[.!?])\s+(?=[A-Z0-9])", text)
         if p.strip()
     ]
     chunks = []
     current = ""
     for paragraph in paragraphs:
-        if len(current) + len(paragraph) + 1 &lt;= max_chars:
+        if len(current) + len(paragraph) + 1 <= max_chars:
             current = (current + "\n" + paragraph).strip()
         else:
             if current:
                 chunks.append(current)
-            if len(paragraph) &gt; max_chars:
+            if len(paragraph) > max_chars:
                 for start in range(0, len(paragraph), max_chars):
                     chunks.append(paragraph[start : start + max_chars])
                 current = ""
@@ -114,7 +115,7 @@ def _split_at_line_starts(text, start_pattern):
     """Split text at matching line starts, preserving each matching line."""
     lines = text.splitlines()
     starts = [i for i, line in enumerate(lines) if start_pattern.match(line.strip())]
-    if len(starts) &lt; 2:
+    if len(starts) < 2:
         return []
     # Keep any introductory lines with the first detected announcement rather
     # than silently dropping them (they may contain sender/date details).
@@ -123,9 +124,9 @@ def _split_at_line_starts(text, start_pattern):
     blocks = []
     for position in range(len(boundaries) - 1):
         block = "\n".join(lines[boundaries[position] : boundaries[position + 1]]).strip()
-        if len(block) &gt;= 30:
+        if len(block) >= 30:
             blocks.append(block)
-    return blocks if len(blocks) &gt;= 2 else []
+    return blocks if len(blocks) >= 2 else []
 
 
 def split_announcements(text):
@@ -178,13 +179,13 @@ def _parse_date(value):
             pass
 
     # Numeric day/month/year is common in Indian university communications.
-    # When both first numbers are &lt;= 12, the order is ambiguous, so do not guess.
+    # When both first numbers are <= 12, the order is ambiguous, so do not guess.
     match = re.fullmatch(r"(\d{1,2})[-/](\d{1,2})[-/](\d{4})", candidate)
     if match:
         first, second, year = map(int, match.groups())
-        if first &lt;= 12 and second &lt;= 12:
+        if first <= 12 and second <= 12:
             return None
-        day, month = (first, second) if first &gt; 12 else (second, first)
+        day, month = (first, second) if first > 12 else (second, first)
         try:
             from datetime import date as date_class
             return date_class(year, month, day).isoformat()
@@ -260,11 +261,11 @@ def _extract_dates(block):
 def _extract_title(block, fallback_number):
     for line in block.splitlines():
         match = re.match(r"^\s*(?:subject|subj|title)\s*:\s*(.+?)\s*$", line, re.IGNORECASE)
-        if match and len(match.group(1).strip()) &gt;= 3:
+        if match and len(match.group(1).strip()) >= 3:
             return match.group(1).strip(), True
 
     ignored = re.compile(
-        r"^(from|to|cc|bcc|sent|received|reply-to|date|[\[&lt;].*page.*[\]&gt;])\s*:",
+        r"^(from|to|cc|bcc|sent|received|reply-to|date|[\[<].*page.*[\]>])\s*:",
         re.IGNORECASE,
     )
     for line in block.splitlines():
@@ -273,7 +274,7 @@ def _extract_title(block, fallback_number):
             continue
         if candidate.startswith("[PAGE ") or candidate.lower() in {"original message", "forwarded message"}:
             continue
-        if len(candidate) &gt;= 5:
+        if len(candidate) >= 5:
             return candidate[:160], False
     return f"Announcement {fallback_number}", False
 
@@ -288,8 +289,8 @@ def _extract_professor(block):
     for line in block.splitlines():
         match = labelled.match(line.strip())
         if match:
-            value = re.sub(r"\b[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}\b", "", match.group(1)).strip(" ,.;&lt;&gt;[]")
-            if value and len(value) &lt;= 100:
+            value = re.sub(r"\b[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}\b", "", match.group(1)).strip(" ,.;&<>[]")
+            if value and len(value) <= 100:
                 return value
 
     # Otherwise capture names only when the source explicitly uses Dr./Prof.
@@ -300,7 +301,7 @@ def _extract_professor(block):
     for line in block.splitlines():
         for match in title_pattern.finditer(line):
             name = match.group(0).strip(" ,.;:-")
-            if len(name) &lt;= 100:
+            if len(name) <= 100:
                 return name
     return ""
 

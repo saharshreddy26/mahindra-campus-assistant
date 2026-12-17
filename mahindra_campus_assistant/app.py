@@ -143,7 +143,10 @@ elif page == "Admin / Upload":
     st.title("Admin / Upload Centre")
     st.warning("Only upload documents you are authorized to share. Review PDFs for private student information before uploading. The app removes common email header lines and email addresses, but automated filtering cannot guarantee removal of every personal detail.")
 
-    expected_password = os.getenv("CAMPUS_ADMIN_PASSWORD", "")
+    expected_password = st.secrets.get(
+    "CAMPUS_ADMIN_PASSWORD",
+    os.getenv("CAMPUS_ADMIN_PASSWORD", "")
+)
     if not expected_password:
         st.error("Admin upload is locked. Set the CAMPUS_ADMIN_PASSWORD environment variable before starting the app.")
         st.stop()

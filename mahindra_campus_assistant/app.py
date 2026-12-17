@@ -5,7 +5,7 @@ from database import (
     init_db, add_document, search_chunks, list_items, list_documents,
     delete_document, get_stats
 )
-from processor import extract_pdf_text, fetch_official_page, clean_text, split_into_chunks, guess_category
+from processor import extract_pdf_text, fetch_official_page, clean_text
 
 st.set_page_config(
     page_title="Mahindra University Campus Assistant",

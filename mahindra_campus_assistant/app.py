@@ -40,11 +40,11 @@ div[data-testid="stMetric"] {
 """, unsafe_allow_html=True)
 
 st.markdown(
-    "<div class='main-title'>🎓 Mahindra University</div>",
+    st.markdown("<div class='main-title'>🎓 Campus Assistant</div>", unsafe_allow_html=True)
     unsafe_allow_html=True,
 )
 st.markdown(
-    "<div class='sub-title'>Intelligent Campus Assistant</div>",
+    st.markdown("<div class='sub-title'>Your University, One Place</div>", unsafe_allow_html=True)
     unsafe_allow_html=True,
 )
 

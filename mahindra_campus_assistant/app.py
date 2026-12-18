@@ -16,11 +16,12 @@ from processor import (
     clean_text,
     extract_announcements,
 )
-
 st.set_page_config(
-    page_title="Mahindra University Campus Assistant",
+    page_title="Campus Assistant",
     page_icon="🎓",
     layout="wide",
+)
+
 )
 
 init_db()
